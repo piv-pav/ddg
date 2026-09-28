@@ -41,11 +41,31 @@ For a detected YouTube video, the system SHALL retrieve the video title, channel
 - **THEN** all four fields are extracted and included in the output
 
 ### Requirement: Native-language transcript
-The system SHALL return the transcript in the video's native (spoken) language without requiring a language flag. The native language SHALL be determined from the auto-generated (`asr`) caption track, which is always in the original audio language; a manual track in that language is preferred for quality. Transcript text SHALL be rendered as plain text with no timestamps.
+The system SHALL return a transcript in the video's source spoken language without requiring a language flag. It SHALL resolve that language from player audio metadata, then declared video language, then a caption explicitly identified as original. It SHALL select only a caption in the resolved language, preferring a manual caption over an auto-generated caption. The system SHALL NOT select a translated caption in another language as a fallback. Transcript text SHALL be rendered as plain text with no timestamps.
 
 #### Scenario: Dubbed video with multiple tracks
-- **WHEN** the video has caption tracks in multiple languages (including a dubbed language listed first)
-- **THEN** the original language is used (from the `asr` track), not the first-listed dubbed language
+- **WHEN** a video has caption tracks in multiple languages, including a dubbed language listed first
+- **THEN** the system returns a transcript in the resolved source spoken language and does not select the first-listed dubbed track
+
+#### Scenario: Translated auto-generated caption precedes source captions
+- **WHEN** an English video exposes Arabic and English auto-generated caption tracks, and player audio metadata identifies English as the source language
+- **THEN** the system returns an English transcript and does not select the Arabic track
+
+#### Scenario: Manual source-language caption is available
+- **WHEN** the source language is resolved and both manual and auto-generated captions are available in that language
+- **THEN** the system selects the manual source-language caption
+
+#### Scenario: Only an auto-generated source-language caption is available
+- **WHEN** the source language is resolved and no manual caption exists in that language
+- **THEN** the system selects the auto-generated caption in the source language
+
+#### Scenario: Audio metadata is unavailable
+- **WHEN** player audio metadata does not identify a source language and declared video language is available
+- **THEN** the system uses the declared video language to select the transcript
+
+#### Scenario: No source-language caption is available
+- **WHEN** the source language is resolved but no caption track exists in that language
+- **THEN** the command exits non-zero with a clear error and does not return a caption in another language
 
 ### Requirement: Flowing transcript text
 The transcript SHALL be rendered as concatenated plain text: individual caption cues joined with spaces into continuous text. The system SHALL NOT insert line breaks based on gaps, pauses, or punctuation.

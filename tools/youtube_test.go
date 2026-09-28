@@ -1,6 +1,9 @@
 package tools
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestParseYouTubeID(t *testing.T) {
 	cases := []struct {
@@ -70,44 +73,70 @@ func TestFormatDate(t *testing.T) {
 	}
 }
 
-func TestSelectNativeTrack(t *testing.T) {
-	tracks := []captionTrack{
-		{LanguageCode: "en", Kind: ""},
-		{LanguageCode: "en", Kind: "asr"},
-		{LanguageCode: "de-DE", Kind: ""},
+func TestResolveSourceLanguage(t *testing.T) {
+	trackList := captionTrackList{
+		AudioTracks:            []audioTrack{{AudioTrackID: "ar.1"}, {AudioTrackID: "en-US.4"}},
+		DefaultAudioTrackIndex: 1,
 	}
-	got := selectNativeTrack(tracks)
+	if got := resolveSourceLanguage(trackList, "ru"); got != "en-US" {
+		t.Errorf("resolveSourceLanguage(audio metadata) = %q, want en-US", got)
+	}
+
+	if got := resolveSourceLanguage(captionTrackList{}, "ru"); got != "ru" {
+		t.Errorf("resolveSourceLanguage(declared language) = %q, want ru", got)
+	}
+
+	original := captionTrack{LanguageCode: "ru", Kind: "asr"}
+	original.Name.Runs = append(original.Name.Runs, struct {
+		Text string `json:"text"`
+	}{Text: "Russian (Original)"})
+	if got := resolveSourceLanguage(captionTrackList{CaptionTracks: []captionTrack{original}}, ""); got != "ru" {
+		t.Errorf("resolveSourceLanguage(original caption) = %q, want ru", got)
+	}
+
+	if got := resolveSourceLanguage(captionTrackList{}, ""); got != "" {
+		t.Errorf("resolveSourceLanguage(no evidence) = %q, want empty", got)
+	}
+}
+
+func TestSelectTrackForLanguage(t *testing.T) {
+	englishASR := captionTrack{LanguageCode: "en", Kind: "asr"}
+	englishManual := captionTrack{LanguageCode: "en", Kind: ""}
+	arabicASR := captionTrack{LanguageCode: "ar", Kind: "asr"}
+	russianASR := captionTrack{LanguageCode: "ru", Kind: "asr"}
+
+	tracks := []captionTrack{arabicASR, englishASR, englishManual, russianASR}
+	got := selectTrackForLanguage(tracks, "en-US")
 	if got == nil || got.LanguageCode != "en" || got.Kind != "" {
-		t.Errorf("selectNativeTrack = %+v, want manual en track", got)
+		t.Errorf("selectTrackForLanguage(en-US) = %+v, want manual English", got)
 	}
 
-	// only auto-generated native track
-	asrOnly := []captionTrack{
-		{LanguageCode: "en", Kind: "asr"},
-		{LanguageCode: "ja", Kind: "asr"},
-	}
-	got = selectNativeTrack(asrOnly)
-	if got == nil || got.LanguageCode != "en" || got.Kind != "asr" {
-		t.Errorf("selectNativeTrack(asrOnly) = %+v, want en asr track", got)
+	got = selectTrackForLanguage(tracks, "ru")
+	if got == nil || got.LanguageCode != "ru" || got.Kind != "asr" {
+		t.Errorf("selectTrackForLanguage(ru) = %+v, want Russian ASR", got)
 	}
 
-	// dubbed video: manual tracks listed before the original, but the asr track
-	// reveals the original (English) language.
-	dubbed := []captionTrack{
-		{LanguageCode: "ar", Kind: ""},
-		{LanguageCode: "bn", Kind: ""},
-		{LanguageCode: "zh-Hans", Kind: ""},
-		{LanguageCode: "en", Kind: ""},
-		{LanguageCode: "en", Kind: "asr"},
-		{LanguageCode: "fr", Kind: ""},
+	if got := selectTrackForLanguage(tracks, "de"); got != nil {
+		t.Errorf("selectTrackForLanguage(de) = %+v, want nil", got)
 	}
-	got = selectNativeTrack(dubbed)
-	if got == nil || got.LanguageCode != "en" || got.Kind != "" {
-		t.Errorf("selectNativeTrack(dubbed) = %+v, want manual en track", got)
-	}
+}
 
-	if selectNativeTrack(nil) != nil {
-		t.Error("selectNativeTrack(nil) should be nil")
+func TestSelectTrackForLanguageRejectsTranslatedTrack(t *testing.T) {
+	translated := captionTrack{LanguageCode: "en", Kind: "asr", BaseURL: "https://example.com/timedtext?lang=ar&tlang=en"}
+	if got := selectTrackForLanguage([]captionTrack{translated}, "en"); got != nil {
+		t.Errorf("selectTrackForLanguage() = %+v, want nil for translated track", got)
+	}
+}
+
+func TestDecodePlayerLanguageMetadata(t *testing.T) {
+	var player innertubePlayerResponse
+	data := []byte(`{"videoDetails":{"language":"ru"},"captions":{"playerCaptionsTracklistRenderer":{"defaultAudioTrackIndex":1,"audioTracks":[{"audioTrackId":"ar.1"},{"audioTrackId":"en-US.4"}]}}}`)
+	if err := json.Unmarshal(data, &player); err != nil {
+		t.Fatal(err)
+	}
+	tracks := player.Captions.PlayerCaptionsTracklistRenderer
+	if tracks.DefaultAudioTrackIndex != 1 || tracks.AudioTracks[1].AudioTrackID != "en-US.4" || player.VideoDetails.Language != "ru" {
+		t.Errorf("decoded player metadata = %+v, want audio and declared languages", player)
 	}
 }
 

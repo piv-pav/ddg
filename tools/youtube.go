@@ -48,6 +48,11 @@ type captionTrack struct {
 	BaseURL      string `json:"baseUrl"`
 	LanguageCode string `json:"languageCode"`
 	Kind         string `json:"kind"`
+	Name         struct {
+		Runs []struct {
+			Text string `json:"text"`
+		} `json:"runs"`
+	} `json:"name"`
 }
 
 // transcriptCue is a single subtitle line with timing, used for filtering.
@@ -119,9 +124,15 @@ func fetchYouTube(ctx context.Context, videoID string) (*youtubeInfo, error) {
 		return nil, err
 	}
 
-	track := selectNativeTrack(player.Captions.PlayerCaptionsTracklistRenderer.CaptionTracks)
+	trackList := player.Captions.PlayerCaptionsTracklistRenderer
+	sourceLanguage := resolveSourceLanguage(trackList, player.VideoDetails.Language)
+	if sourceLanguage == "" {
+		return nil, fmt.Errorf("could not determine source language")
+	}
+
+	track := selectTrackForLanguage(trackList.CaptionTracks, sourceLanguage)
 	if track == nil {
-		return nil, fmt.Errorf("no caption tracks")
+		return nil, fmt.Errorf("no caption track for source language %q", sourceLanguage)
 	}
 
 	cues, err := fetchTranscriptCues(ctx, track.BaseURL)
@@ -146,11 +157,10 @@ type innertubePlayerResponse struct {
 		Title         string `json:"title"`
 		Author        string `json:"author"`
 		LengthSeconds string `json:"lengthSeconds"`
+		Language      string `json:"language"`
 	} `json:"videoDetails"`
 	Captions struct {
-		PlayerCaptionsTracklistRenderer struct {
-			CaptionTracks []captionTrack `json:"captionTracks"`
-		} `json:"playerCaptionsTracklistRenderer"`
+		PlayerCaptionsTracklistRenderer captionTrackList `json:"playerCaptionsTracklistRenderer"`
 	} `json:"captions"`
 }
 
@@ -259,40 +269,74 @@ done:
 	return &pr, nil
 }
 
-// selectNativeTrack picks the original-language caption track. The
-// auto-generated (asr) track is always in the original audio language (dubs
-// are manually captioned), so that language is used as the source of truth.
-// A manual track in that language is preferred for quality; fall back to the
-// asr track, then to the first track.
-func selectNativeTrack(tracks []captionTrack) *captionTrack {
-	if len(tracks) == 0 {
-		return nil
-	}
+type captionTrackList struct {
+	CaptionTracks          []captionTrack `json:"captionTracks"`
+	AudioTracks            []audioTrack   `json:"audioTracks"`
+	DefaultAudioTrackIndex int            `json:"defaultAudioTrackIndex"`
+}
 
-	lang := ""
-	for i := range tracks {
-		if tracks[i].Kind == "asr" {
-			lang = tracks[i].LanguageCode
-			break
+type audioTrack struct {
+	AudioTrackID string `json:"audioTrackId"`
+}
+
+// resolveSourceLanguage identifies the original audio language without relying
+// on caption ordering. YouTube's translated captions can also have kind "asr".
+func resolveSourceLanguage(tracks captionTrackList, declaredLanguage string) string {
+	if i := tracks.DefaultAudioTrackIndex; i >= 0 && i < len(tracks.AudioTracks) {
+		if language := languageFromAudioTrackID(tracks.AudioTracks[i].AudioTrackID); language != "" {
+			return language
 		}
 	}
-	if lang == "" {
-		lang = tracks[0].LanguageCode
+	if declaredLanguage != "" {
+		return declaredLanguage
 	}
+	for _, track := range tracks.CaptionTracks {
+		if strings.Contains(strings.ToLower(captionTrackName(track)), "original") {
+			return track.LanguageCode
+		}
+	}
+	return ""
+}
 
+func languageFromAudioTrackID(id string) string {
+	language, _, ok := strings.Cut(id, ".")
+	if !ok {
+		return ""
+	}
+	return language
+}
+
+func captionTrackName(track captionTrack) string {
+	var parts []string
+	for _, run := range track.Name.Runs {
+		parts = append(parts, run.Text)
+	}
+	return strings.Join(parts, "")
+}
+
+// selectTrackForLanguage chooses a source-language caption. Manual captions
+// are preferred over ASR; translated tracks and other languages are rejected.
+func selectTrackForLanguage(tracks []captionTrack, language string) *captionTrack {
 	for i := range tracks {
-		if tracks[i].LanguageCode == lang && tracks[i].Kind != "asr" {
+		if sameLanguage(tracks[i].LanguageCode, language) && tracks[i].Kind != "asr" && !isTranslatedTrack(tracks[i]) {
 			return &tracks[i]
 		}
 	}
-
 	for i := range tracks {
-		if tracks[i].LanguageCode == lang {
+		if sameLanguage(tracks[i].LanguageCode, language) && tracks[i].Kind == "asr" && !isTranslatedTrack(tracks[i]) {
 			return &tracks[i]
 		}
 	}
+	return nil
+}
 
-	return &tracks[0]
+func sameLanguage(a, b string) bool {
+	return strings.EqualFold(strings.Split(a, "-")[0], strings.Split(b, "-")[0])
+}
+
+func isTranslatedTrack(track captionTrack) bool {
+	u, err := url.Parse(track.BaseURL)
+	return err == nil && u.Query().Get("tlang") != ""
 }
 
 // fetchTranscriptCues fetches the caption track URL and parses the XML

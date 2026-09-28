@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.1] - 2026-09-28
+
+### Fixed
+- YouTube transcript reads now identify the video's source audio language before choosing captions. They no longer treat the first auto-generated caption as the original language or silently return a Google-translated transcript.
+
 ## [0.6.0] - 2026-08-18
 
 ### Added

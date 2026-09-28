@@ -53,8 +53,9 @@ ddg read https://example.com/article --json
 ddg read https://www.youtube.com/watch?v=dQw4w9WgXcQ
 ```
 
-Returns the channel, title, duration, publish date, and a clean native-language
-transcript. Sponsor/intro/outro/self-promo segments are removed via SponsorBlock
+Returns the channel, title, duration, publish date, and a clean transcript in
+the video's original spoken language. It does not silently substitute a
+Google-translated caption. Sponsor/intro/outro/self-promo segments are removed via SponsorBlock
 and marked inline as `[removed: <category>]`.
 
 ### Fetch a Reddit post
