@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.2] - 2026-10-25
+
+### Fixed
+- Resolve a source language from the default audio track's caption index when YouTube omits both the audio-track ID and declared video language.
+
 ## [0.6.1] - 2026-09-28
 
 ### Fixed

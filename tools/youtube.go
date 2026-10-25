@@ -276,15 +276,22 @@ type captionTrackList struct {
 }
 
 type audioTrack struct {
-	AudioTrackID string `json:"audioTrackId"`
+	AudioTrackID        string `json:"audioTrackId"`
+	CaptionTrackIndices []int  `json:"captionTrackIndices"`
 }
 
 // resolveSourceLanguage identifies the original audio language without relying
 // on caption ordering. YouTube's translated captions can also have kind "asr".
 func resolveSourceLanguage(tracks captionTrackList, declaredLanguage string) string {
 	if i := tracks.DefaultAudioTrackIndex; i >= 0 && i < len(tracks.AudioTracks) {
-		if language := languageFromAudioTrackID(tracks.AudioTracks[i].AudioTrackID); language != "" {
+		audio := tracks.AudioTracks[i]
+		if language := languageFromAudioTrackID(audio.AudioTrackID); language != "" {
 			return language
+		}
+		for _, captionIndex := range audio.CaptionTrackIndices {
+			if captionIndex >= 0 && captionIndex < len(tracks.CaptionTracks) && !isTranslatedTrack(tracks.CaptionTracks[captionIndex]) {
+				return tracks.CaptionTracks[captionIndex].LanguageCode
+			}
 		}
 	}
 	if declaredLanguage != "" {

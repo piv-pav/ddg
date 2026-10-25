@@ -86,6 +86,14 @@ func TestResolveSourceLanguage(t *testing.T) {
 		t.Errorf("resolveSourceLanguage(declared language) = %q, want ru", got)
 	}
 
+	if got := resolveSourceLanguage(captionTrackList{
+		CaptionTracks:          []captionTrack{{LanguageCode: "en", Kind: "asr"}},
+		AudioTracks:            []audioTrack{{CaptionTrackIndices: []int{0}}},
+		DefaultAudioTrackIndex: 0,
+	}, ""); got != "en" {
+		t.Errorf("resolveSourceLanguage(caption index) = %q, want en", got)
+	}
+
 	original := captionTrack{LanguageCode: "ru", Kind: "asr"}
 	original.Name.Runs = append(original.Name.Runs, struct {
 		Text string `json:"text"`
@@ -130,12 +138,12 @@ func TestSelectTrackForLanguageRejectsTranslatedTrack(t *testing.T) {
 
 func TestDecodePlayerLanguageMetadata(t *testing.T) {
 	var player innertubePlayerResponse
-	data := []byte(`{"videoDetails":{"language":"ru"},"captions":{"playerCaptionsTracklistRenderer":{"defaultAudioTrackIndex":1,"audioTracks":[{"audioTrackId":"ar.1"},{"audioTrackId":"en-US.4"}]}}}`)
+	data := []byte(`{"videoDetails":{"language":"ru"},"captions":{"playerCaptionsTracklistRenderer":{"defaultAudioTrackIndex":1,"audioTracks":[{"audioTrackId":"ar.1"},{"audioTrackId":"en-US.4","captionTrackIndices":[0]}]}}}`)
 	if err := json.Unmarshal(data, &player); err != nil {
 		t.Fatal(err)
 	}
 	tracks := player.Captions.PlayerCaptionsTracklistRenderer
-	if tracks.DefaultAudioTrackIndex != 1 || tracks.AudioTracks[1].AudioTrackID != "en-US.4" || player.VideoDetails.Language != "ru" {
+	if tracks.DefaultAudioTrackIndex != 1 || tracks.AudioTracks[1].AudioTrackID != "en-US.4" || tracks.AudioTracks[1].CaptionTrackIndices[0] != 0 || player.VideoDetails.Language != "ru" {
 		t.Errorf("decoded player metadata = %+v, want audio and declared languages", player)
 	}
 }
