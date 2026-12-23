@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.7.0] - 2026-12-24
+
+### Fixed
+- Remove YouTube caption styling and duplicate cues with identical text and timing, while preserving genuine repeated speech.
+
 ## [0.6.2] - 2026-10-25
 
 ### Fixed

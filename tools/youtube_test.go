@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -198,6 +199,72 @@ func TestOverlappingSegmentIndex(t *testing.T) {
 		if got := overlappingSegmentIndex(tc.cue, segments); got != tc.want {
 			t.Errorf("overlappingSegmentIndex(%+v) = %d, want %d", tc.cue, got, tc.want)
 		}
+	}
+}
+
+func TestParseTranscriptCleanup(t *testing.T) {
+	// Representative duplicate display cues from 0e3GPea1Tyg's manual track.
+	xmlData := `<transcript>
+<text start="0.133" dur="1.801">&#8203;&lt;font color="#00BCE7"&gt;&lt;b&gt;- [Mr. Beast] I&amp;#39;ve
+recreated every single set&lt;/b&gt;&lt;/font&gt;&#8203;</text>
+<text start="0.133" dur="1.801">&#8203;&lt;font color="#00BCE7"&gt;&lt;b&gt;- [Mr. Beast] I&amp;#39;ve
+recreated every single set&lt;/b&gt;&lt;/font&gt;&#8203;</text>
+</transcript>`
+	got, err := parseTranscriptXML(xmlData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []transcriptCue{{Text: "- [Mr. Beast] I've recreated every single set", Start: 0.133, Duration: 1.801}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("cues = %+v, want %+v", got, want)
+	}
+}
+
+func TestParseTranscriptCleanupPreservesSpeech(t *testing.T) {
+	cases := []struct {
+		name string
+		xml  string
+		want []transcriptCue
+	}{
+		{"separated duplicates and repetition", `<text start="0" dur="1">&lt;b&gt;Hello&lt;/b&gt;</text><text start="0" dur="1">other</text><text start="0" dur="1">Hello</text><text start="1" dur="1">Hello</text><text start="1" dur="2">Hello</text>`, []transcriptCue{
+			{Text: "Hello", Start: 0, Duration: 1},
+			{Text: "other", Start: 0, Duration: 1},
+			{Text: "Hello", Start: 1, Duration: 1},
+			{Text: "Hello", Start: 1, Duration: 2},
+		}},
+		{"presentation only", `<text start="0" dur="1">&lt;font&gt;&lt;b&gt; &#8203; &lt;/b&gt;&lt;/font&gt;</text>`, []transcriptCue{}},
+		{"styling and whitespace", `<text start="0" dur="1">&lt;SPAN&gt;&lt;i&gt;Hello&lt;/i&gt;&lt;BR/&gt;&lt;u&gt; world &lt;/u&gt;&lt;/SPAN&gt;
+&amp;nbsp; again</text>`, []transcriptCue{{Text: "Hello world again", Duration: 1}}},
+		{"literal text and unicode", `<text start="0" dur="1">2 &lt; 3 &amp;lt;b&amp;gt;literal&amp;lt;/b&amp;gt; &lt;unknown&gt; می&#8204;روم 👩&#8205;💻 &amp;amp;lt;</text>`, []transcriptCue{{Text: "2 < 3 <b>literal</b> <unknown> می\u200cروم 👩\u200d💻 &lt;", Duration: 1}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseTranscriptXML("<transcript>" + tc.xml + "</transcript>")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("cues = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCleanTranscriptSponsorBlock(t *testing.T) {
+	xmlData := `<transcript>
+<text start="0" dur="1">&lt;b&gt;hello&lt;/b&gt;</text>
+<text start="0" dur="1">hello</text>
+<text start="5" dur="2">&lt;font&gt;buy now&lt;/font&gt;</text>
+<text start="5" dur="2">buy now</text>
+<text start="8" dur="1">hello</text>
+</transcript>`
+	cues, err := parseTranscriptXML(xmlData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	segments := []skipSegment{{Segment: []float64{5, 7}, Category: "sponsor"}}
+	if got, want := renderTranscript(cues, segments), "hello\n[removed: sponsor]\nhello"; got != want {
+		t.Errorf("renderTranscript = %q, want %q", got, want)
 	}
 }
 

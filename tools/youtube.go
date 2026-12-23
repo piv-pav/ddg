@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	xhtml "golang.org/x/net/html"
 )
 
 // youtubeConsentCookies bypass YouTube's EU consent wall so the watch page
@@ -375,15 +377,47 @@ func parseTranscriptXML(xmlData string) ([]transcriptCue, error) {
 	}
 
 	cues := make([]transcriptCue, 0, len(t.Texts))
+	seen := make(map[transcriptCue]bool, len(t.Texts))
 	for _, e := range t.Texts {
-		cues = append(cues, transcriptCue{
-			Text:     html.UnescapeString(strings.TrimSpace(e.Text)),
+		cue := transcriptCue{
+			Text:     cleanCaptionText(e.Text),
 			Start:    e.Start,
 			Duration: e.Duration,
-		})
+		}
+		if cue.Text != "" && !seen[cue] {
+			cues = append(cues, cue)
+			seen[cue] = true
+		}
 	}
 
 	return cues, nil
+}
+
+// cleanCaptionText removes caption styling before decoding remaining entities,
+// so entity-encoded literal tags are not interpreted a second time.
+func cleanCaptionText(text string) string {
+	z := xhtml.NewTokenizer(strings.NewReader(text))
+	var plain strings.Builder
+	for {
+		token := z.Next()
+		raw := string(z.Raw())
+		if token == xhtml.StartTagToken || token == xhtml.EndTagToken || token == xhtml.SelfClosingTagToken {
+			name, _ := z.TagName()
+			switch string(name) {
+			case "font", "b", "i", "u", "span":
+				continue
+			case "br":
+				plain.WriteByte(' ')
+				continue
+			}
+		}
+		plain.WriteString(raw)
+		if token == xhtml.ErrorToken {
+			break // The tokenizer reads an in-memory string to EOF.
+		}
+	}
+	text = strings.ReplaceAll(html.UnescapeString(plain.String()), "\u200b", "")
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // formatDuration renders seconds as H:MM:SS or M:SS.
